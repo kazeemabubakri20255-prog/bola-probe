@@ -139,6 +139,10 @@ pytest
 CI runs lint and the test suite on Python 3.10–3.13. It also runs an end-to-end job that starts the
 demo API in both modes and checks the exit codes.
 
+## Security
+
+See [SECURITY.md](SECURITY.md) for how to report a vulnerability in the tool itself.
+
 ## License
 
 MIT
