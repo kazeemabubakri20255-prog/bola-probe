@@ -1,0 +1,107 @@
+"""Replay each object request as every identity and classify the result."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+
+import httpx
+
+from .compare import Verdict, classify
+from .config import Config, Endpoint, Identity, TestObject
+
+USER_AGENT = "bola-probe (authorized security testing)"
+
+
+@dataclass(frozen=True)
+class Finding:
+    method: str
+    path: str
+    object_id: str
+    owner: str
+    identity: str
+    owner_status: int
+    status: int
+    similarity: float
+    verdict: Verdict
+
+
+@dataclass(frozen=True)
+class _Response:
+    status: int
+    body: str
+
+
+class Scanner:
+    def __init__(
+        self,
+        config: Config,
+        *,
+        client: httpx.Client | None = None,
+        delay: float = 0.2,
+        timeout: float = 10.0,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self.config = config
+        self.delay = delay
+        self._sleep = sleep
+        self._client = client or httpx.Client(timeout=timeout, follow_redirects=False)
+        self._sent = 0
+
+    def close(self) -> None:
+        self._client.close()
+
+    def __enter__(self) -> Scanner:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def _send(self, ep: Endpoint, obj: TestObject, who: Identity) -> _Response:
+        if self._sent and self.delay > 0:
+            self._sleep(self.delay)
+        self._sent += 1
+        headers = {"User-Agent": USER_AGENT, **who.headers}
+        # Cookies go in the header per request so identities never share a cookie jar.
+        if who.cookies:
+            headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in who.cookies.items())
+        try:
+            r = self._client.request(ep.method, self.config.base_url + ep.url_path(obj), headers=headers)
+        except httpx.HTTPError as e:
+            raise ScanError(f"{ep.method} {ep.url_path(obj)} as {who.name}: {e}") from e
+        return _Response(r.status_code, r.text)
+
+    def run(self) -> Iterator[Finding]:
+        cfg = self.config
+        for ep in cfg.endpoints:
+            for obj in ep.objects:
+                owner = cfg.identities[obj.owner]
+                base = self._send(ep, obj, owner)
+                for who in cfg.identities.values():
+                    if who.name == owner.name:
+                        continue
+                    resp = self._send(ep, obj, who)
+                    verdict, score = classify(
+                        base.status,
+                        base.body,
+                        resp.status,
+                        resp.body,
+                        threshold=cfg.similarity_threshold,
+                        ignore_fields=cfg.ignore_fields,
+                    )
+                    yield Finding(
+                        method=ep.method,
+                        path=ep.url_path(obj),
+                        object_id=obj.id,
+                        owner=owner.name,
+                        identity=who.name,
+                        owner_status=base.status,
+                        status=resp.status,
+                        similarity=round(score, 3),
+                        verdict=verdict,
+                    )
+
+
+class ScanError(RuntimeError):
+    """A request could not be completed (connection refused, timeout, ...)."""

@@ -1,0 +1,38 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "bola-probe"
+version = "0.1.0"
+description = "Test an API for broken object-level authorization (BOLA / IDOR) by replaying requests across identities."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+authors = [{ name = "Kazeem Abubakri" }]
+keywords = ["security", "appsec", "api-security", "bola", "idor", "authorization"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Topic :: Security",
+  "Environment :: Console",
+]
+dependencies = ["httpx>=0.27", "pyyaml>=6.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+bola-probe = "bola_probe.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/bola_probe"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
