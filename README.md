@@ -1,1 +1,144 @@
 # bola-probe
+
+[![CI](https://github.com/kazeemabubakri20255-prog/bola-probe/actions/workflows/ci.yml/badge.svg)](https://github.com/kazeemabubakri20255-prog/bola-probe/actions/workflows/ci.yml)
+
+A command-line tool that tests an API for **broken object-level authorization**
+(BOLA, also called IDOR): the case where an API checks *who you are* but not
+*whether this object is yours*.
+
+BOLA is first on the [OWASP API Security Top 10 (2023)](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/).
+Scanners miss it because the vulnerable response looks like a normal success: `200 OK` with valid data.
+It's just someone else's data.
+
+> **Authorized use only.** Run this against systems you own or have written permission to test.
+
+## How it works
+
+You describe a few identities (for example two users and an anonymous client) and some objects
+whose owners you know. For every object, bola-probe:
+
+1. requests it as the **owner** to record a baseline response;
+2. requests it again as **every other identity**;
+3. compares each response with the baseline.
+
+| Verdict | Meaning |
+|---|---|
+| `vulnerable` | A non-owner got a 2xx response matching the owner's body (at or above `similarity_threshold`) |
+| `review` | A non-owner got a 2xx response that *differs* from the owner's. It could be a partial leak, or an error page served with 200. Check it by hand |
+| `enforced` | The request was refused (any non-2xx status) |
+| `no-baseline` | The owner couldn't read its own object, so nothing can be concluded |
+
+JSON bodies are compared after sorting keys and removing the fields listed in `ignore_fields`
+(timestamps, request IDs), so volatile values don't hide a match.
+
+## Install
+
+```bash
+git clone https://github.com/kazeemabubakri20255-prog/bola-probe
+cd bola-probe
+pip install -e .
+```
+
+Requires Python 3.10+. Dependencies: `httpx`, `pyyaml`.
+
+## Try it on the demo API
+
+`examples/demo_api.py` is a small local API (standard library only, bound to `127.0.0.1`)
+whose `/api/orders/{id}` endpoint forgets to check ownership. `/api/users/{id}` checks it correctly.
+
+```bash
+python examples/demo_api.py &
+bola-probe examples/demo.yaml
+```
+
+Real output:
+
+```text
+VERDICT     REQUEST               OWNER  AS         STATUS      SIMILARITY
+vulnerable  GET /api/orders/1001  alice  bob        200 -> 200  1.00
+vulnerable  GET /api/orders/1002  bob    alice      200 -> 200  1.00
+enforced    GET /api/orders/1001  alice  anonymous  200 -> 401  -
+enforced    GET /api/orders/1002  bob    anonymous  200 -> 401  -
+enforced    GET /api/users/alice  alice  bob        200 -> 403  -
+enforced    GET /api/users/alice  alice  anonymous  200 -> 401  -
+enforced    GET /api/users/bob    bob    alice      200 -> 403  -
+enforced    GET /api/users/bob    bob    anonymous  200 -> 401  -
+
+vulnerable: 2  review: 0  no-baseline: 0  enforced: 6
+```
+
+Authentication works: anonymous requests get `401`. Authorization doesn't: Bob can read Alice's order.
+Restart the API with `--fixed`, which adds an ownership check, and every row becomes `enforced`.
+
+## Configuration
+
+```yaml
+base_url: https://api.example.test
+
+identities:
+  alice:
+    headers:
+      Authorization: Bearer ${ALICE_TOKEN}   # read from the environment
+  bob:
+    cookies:
+      session: ${BOB_SESSION}
+  anonymous: {}
+
+ignore_fields: [served_at, request_id]
+similarity_threshold: 0.9   # optional, default 0.9
+
+endpoints:
+  - method: GET
+    path: /api/orders/{id}
+    objects:
+      - { id: 1001, owner: alice }
+      - { id: 1002, owner: bob }
+```
+
+Use `${VAR}` references so tokens never get committed. Each identity's cookies are sent
+with its own requests only; identities never share a cookie jar.
+
+## Options
+
+| Flag | Default | |
+|---|---|---|
+| `--json FILE` | | Also write findings as JSON. Use `-` to print only JSON |
+| `--delay SECONDS` | `0.2` | Pause between requests |
+| `--timeout SECONDS` | `10` | Per-request timeout |
+| `--fail-on {vulnerable,review,never}` | `vulnerable` | Which verdicts make the exit status `1` |
+| `--allow-unsafe-methods` | off | Allow methods other than GET/HEAD/OPTIONS |
+
+Exit status: `0` no failing findings, `1` failing findings, `2` configuration or connection error.
+That makes it usable as a CI check against a staging API.
+
+## Design decisions
+
+- **Read-only by default.** `POST`, `PUT`, `PATCH` and `DELETE` can change or destroy other users' data.
+  A config that uses them is rejected unless you pass `--allow-unsafe-methods`.
+- **Redirects are not followed.** A `302` to a login page is a refusal, not a leak.
+- **Non-2xx means enforced.** It does not mean the endpoint is secure. A `500` can hide other problems,
+  and the tool only reports what it observed.
+- **`review` exists on purpose.** Many APIs answer forbidden requests with `200` and an error body.
+  Calling those `vulnerable` would create false positives; calling them `enforced` would hide partial leaks.
+
+## Limitations
+
+- It tests only the objects and identities you list. It doesn't discover endpoints or guess IDs.
+- It compares response bodies, not side effects. For write methods, check the server state yourself.
+- Similarity is textual (`difflib`). A response that returns the same object in a different
+  shape may land in `review` rather than `vulnerable`.
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+ruff check . && ruff format --check .
+pytest
+```
+
+CI runs lint and the test suite on Python 3.10–3.13. It also runs an end-to-end job that starts the
+demo API in both modes and checks the exit codes.
+
+## License
+
+MIT
