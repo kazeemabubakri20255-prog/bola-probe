@@ -1,0 +1,29 @@
+# Scan configuration for examples/demo_api.py.
+# For a real target, keep tokens out of this file: use ${ENV_VAR} references instead.
+
+base_url: http://127.0.0.1:8000
+
+identities:
+  alice:
+    headers:
+      Authorization: Bearer alice-token
+  bob:
+    headers:
+      Authorization: Bearer bob-token
+  anonymous: {}
+
+# Fields that change on every response and should not count as a difference.
+ignore_fields: [served_at]
+
+endpoints:
+  - method: GET
+    path: /api/orders/{id}
+    objects:
+      - { id: 1001, owner: alice }
+      - { id: 1002, owner: bob }
+
+  - method: GET
+    path: /api/users/{id}
+    objects:
+      - { id: alice, owner: alice }
+      - { id: bob, owner: bob }
