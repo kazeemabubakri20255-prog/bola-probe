@@ -10,7 +10,7 @@ from . import __version__
 from .compare import Verdict
 from .config import ConfigError, load
 from .engine import ScanError, Scanner
-from .report import to_json, to_table
+from .report import to_json, to_sarif, to_table
 
 NOTICE = "Only scan systems you own or have written permission to test."
 
@@ -24,6 +24,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("config", help="path to a YAML scan configuration")
     p.add_argument("--json", metavar="FILE", help="also write findings as JSON to FILE ('-' for stdout only)")
+    p.add_argument(
+        "--sarif",
+        metavar="FILE",
+        help="also write vulnerable and review findings as SARIF 2.1.0 (for GitHub code scanning)",
+    )
     p.add_argument("--delay", type=float, default=0.2, help="seconds between requests (default: 0.2)")
     p.add_argument("--timeout", type=float, default=10.0, help="per-request timeout in seconds (default: 10)")
     p.add_argument(
@@ -65,6 +70,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.json:
             with open(args.json, "w", encoding="utf-8") as fh:
                 fh.write(to_json(findings) + "\n")
+    if args.sarif:
+        with open(args.sarif, "w", encoding="utf-8") as fh:
+            fh.write(to_sarif(findings, config_path=args.config, version=__version__) + "\n")
 
     failing = {
         "vulnerable": {Verdict.VULNERABLE},

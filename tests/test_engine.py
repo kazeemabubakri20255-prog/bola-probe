@@ -138,7 +138,11 @@ def test_cli_exit_codes_and_json(monkeypatch, tmp_path, capsys):
     assert report["summary"]["vulnerable"] == 2
     assert "vulnerable: 2" in capsys.readouterr().out
 
-    assert cli.main([str(DEMO_CONFIG), "--fail-on", "never"]) == cli.EXIT_OK
+    sarif = tmp_path / "f.sarif"
+    assert cli.main([str(DEMO_CONFIG), "--sarif", str(sarif), "--fail-on", "never"]) == cli.EXIT_OK
+    results = json.loads(sarif.read_text())["runs"][0]["results"]
+    assert {r["ruleId"] for r in results} == {"BOLA001"}
+    assert all(r["locations"][0]["physicalLocation"]["region"]["startLine"] > 1 for r in results)
 
     patched(fixed=True)
     assert cli.main([str(DEMO_CONFIG)]) == cli.EXIT_OK

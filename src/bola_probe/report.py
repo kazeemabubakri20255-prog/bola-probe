@@ -58,3 +58,95 @@ def to_table(findings: Sequence[Finding], *, color: bool = False) -> str:
     out.append("")
     out.append("  ".join(f"{k}: {v}" for k, v in counts.items()))
     return "\n".join(out)
+
+
+SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
+_RULES = {
+    Verdict.VULNERABLE: {
+        "id": "BOLA001",
+        "name": "BrokenObjectLevelAuthorization",
+        "shortDescription": {"text": "Another identity can read an object it does not own"},
+        "fullDescription": {
+            "text": "The API returned an object to an identity that is not its owner. "
+            "Check ownership on the server for every object access (OWASP API1:2023)."
+        },
+        "helpUri": "https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/",
+        "defaultConfiguration": {"level": "error"},
+        "properties": {"tags": ["security", "authorization", "owasp-api-top-10"], "security-severity": "8.1"},
+    },
+    Verdict.REVIEW: {
+        "id": "BOLA002",
+        "name": "CrossIdentitySuccessNeedsReview",
+        "shortDescription": {"text": "Another identity got a 2xx response that differs from the owner's"},
+        "fullDescription": {
+            "text": "A non-owner received a successful response whose body differs from the owner's. "
+            "It may be a partial leak or an error served with 200. Check it by hand."
+        },
+        "helpUri": "https://github.com/kazeemabubakri20255-prog/bola-probe#how-it-works",
+        "defaultConfiguration": {"level": "warning"},
+        "properties": {"tags": ["security", "authorization"]},
+    },
+}
+
+
+def to_sarif(findings: Sequence[Finding], *, config_path: str, version: str) -> str:
+    """SARIF 2.1.0 for GitHub code scanning. Only vulnerable and review findings become results.
+
+    Each result points at the line of the scan config that defines the object, since the
+    flaw lives in the API, not in a file this tool can see.
+    """
+    results = []
+    for f in findings:
+        rule = _RULES.get(f.verdict)
+        if rule is None:
+            continue
+        region = {"startLine": f.config_line} if f.config_line else {"startLine": 1}
+        results.append(
+            {
+                "ruleId": rule["id"],
+                "level": rule["defaultConfiguration"]["level"],
+                "message": {
+                    "text": f"{f.method} {f.path}: {f.identity} received {f.owner}'s object "
+                    f"({f.owner_status} -> {f.status}; {f.reason})."
+                    if f.verdict is Verdict.VULNERABLE
+                    else f"{f.method} {f.path}: {f.identity} got {f.status} where the owner {f.owner} "
+                    f"got {f.owner_status} ({f.reason}).",
+                },
+                "locations": [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {"uri": config_path.replace("\\", "/")},
+                            "region": region,
+                        }
+                    }
+                ],
+                "partialFingerprints": {
+                    "bolaProbe/v1": f"{f.method} {f.path} {f.owner} {f.identity}",
+                },
+                "properties": {
+                    "owner": f.owner,
+                    "identity": f.identity,
+                    "ownerStatus": f.owner_status,
+                    "status": f.status,
+                    "similarity": f.similarity,
+                },
+            }
+        )
+    log = {
+        "$schema": SARIF_SCHEMA,
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "bola-probe",
+                        "version": version,
+                        "informationUri": "https://github.com/kazeemabubakri20255-prog/bola-probe",
+                        "rules": list(_RULES.values()),
+                    }
+                },
+                "results": results,
+            }
+        ],
+    }
+    return json.dumps(log, indent=2)
