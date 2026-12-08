@@ -28,6 +28,11 @@ whose owners you know. For every object, bola-probe:
 | `enforced` | The request was refused (any non-2xx status) |
 | `no-baseline` | The owner couldn't read its own object, so nothing can be concluded |
 
+If you list a **marker** for an object (a value only its owner should ever see, such as their
+email or an order reference), finding it in another identity's 2xx response is direct evidence
+of a leak: the verdict is `vulnerable` even when the body is shaped differently. The `WHY` column
+says what decided each verdict.
+
 JSON bodies are compared after sorting keys and removing the fields listed in `ignore_fields`
 (timestamps, request IDs), so volatile values don't hide a match.
 
@@ -54,15 +59,15 @@ bola-probe examples/demo.yaml
 Real output:
 
 ```text
-VERDICT     REQUEST               OWNER  AS         STATUS      SIMILARITY
-vulnerable  GET /api/orders/1001  alice  bob        200 -> 200  1.00
-vulnerable  GET /api/orders/1002  bob    alice      200 -> 200  1.00
-enforced    GET /api/orders/1001  alice  anonymous  200 -> 401  -
-enforced    GET /api/orders/1002  bob    anonymous  200 -> 401  -
-enforced    GET /api/users/alice  alice  bob        200 -> 403  -
-enforced    GET /api/users/alice  alice  anonymous  200 -> 401  -
-enforced    GET /api/users/bob    bob    alice      200 -> 403  -
-enforced    GET /api/users/bob    bob    anonymous  200 -> 401  -
+VERDICT     REQUEST               OWNER  AS         STATUS      WHY
+vulnerable  GET /api/orders/1001  alice  bob        200 -> 200  marker '12 Akoka Rd' in response
+vulnerable  GET /api/orders/1002  bob    alice      200 -> 200  marker '4 Yaba St' in response
+enforced    GET /api/orders/1001  alice  anonymous  200 -> 401  status 401
+enforced    GET /api/orders/1002  bob    anonymous  200 -> 401  status 401
+enforced    GET /api/users/alice  alice  bob        200 -> 403  status 403
+enforced    GET /api/users/alice  alice  anonymous  200 -> 401  status 401
+enforced    GET /api/users/bob    bob    alice      200 -> 403  status 403
+enforced    GET /api/users/bob    bob    anonymous  200 -> 401  status 401
 
 vulnerable: 2  review: 0  no-baseline: 0  enforced: 6
 ```
@@ -91,8 +96,8 @@ endpoints:
   - method: GET
     path: /api/orders/{id}
     objects:
-      - { id: 1001, owner: alice }
-      - { id: 1002, owner: bob }
+      - { id: 1001, owner: alice, marker: "alice@example.test" }   # optional
+      - { id: 1002, owner: bob, markers: ["${BOB_EMAIL}", "ORD-1002"] }
 ```
 
 Use `${VAR}` references so tokens never get committed. Each identity's cookies are sent
@@ -103,6 +108,7 @@ with its own requests only; identities never share a cookie jar.
 | Flag | Default | |
 |---|---|---|
 | `--json FILE` | | Also write findings as JSON. Use `-` to print only JSON |
+| `--sarif FILE` | | Also write vulnerable and review findings as SARIF 2.1.0 |
 | `--delay SECONDS` | `0.2` | Pause between requests |
 | `--timeout SECONDS` | `10` | Per-request timeout |
 | `--fail-on {vulnerable,review,never}` | `vulnerable` | Which verdicts make the exit status `1` |
@@ -111,6 +117,24 @@ with its own requests only; identities never share a cookie jar.
 Exit status: `0` no failing findings, `1` failing findings, `2` configuration or connection error.
 That makes it usable as a CI check against a staging API.
 
+## GitHub code scanning
+
+`--sarif` writes vulnerable findings as `BOLA001` errors and review findings as `BOLA002` warnings.
+The API isn't in your repository, so each result points at the line of the scan config that defines
+the object. Upload it from a workflow that scans a staging API:
+
+```yaml
+- run: bola-probe scans/staging.yaml --sarif bola.sarif --fail-on never
+  env:
+    ALICE_TOKEN: ${{ secrets.STAGING_ALICE_TOKEN }}
+    BOB_TOKEN: ${{ secrets.STAGING_BOB_TOKEN }}
+- uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: bola.sarif
+```
+
+Pass the config path relative to the repository root so the alerts link to the right file.
+
 ## Design decisions
 
 - **Read-only by default.** `POST`, `PUT`, `PATCH` and `DELETE` can change or destroy other users' data.
@@ -118,6 +142,9 @@ That makes it usable as a CI check against a staging API.
 - **Redirects are not followed.** A `302` to a login page is a refusal, not a leak.
 - **Non-2xx means enforced.** It does not mean the endpoint is secure. A `500` can hide other problems,
   and the tool only reports what it observed.
+- **A marker missing from the owner's own response is `no-baseline`.** Otherwise a typo in the
+  marker would silently turn every leak into `review`.
+- **A marker never overrides a refusal.** A `403` that echoes the requested resource back is still a `403`.
 - **`review` exists on purpose.** Many APIs answer forbidden requests with `200` and an error body.
   Calling those `vulnerable` would create false positives; calling them `enforced` would hide partial leaks.
 
@@ -125,8 +152,8 @@ That makes it usable as a CI check against a staging API.
 
 - It tests only the objects and identities you list. It doesn't discover endpoints or guess IDs.
 - It compares response bodies, not side effects. For write methods, check the server state yourself.
-- Similarity is textual (`difflib`). A response that returns the same object in a different
-  shape may land in `review` rather than `vulnerable`.
+- Similarity is textual (`difflib`). Without a marker, a response that returns the same object in a
+  different shape may land in `review` rather than `vulnerable`.
 
 ## Development
 
