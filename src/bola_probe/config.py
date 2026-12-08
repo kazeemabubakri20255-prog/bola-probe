@@ -29,6 +29,8 @@ class Identity:
 class TestObject:
     id: str
     owner: str
+    markers: tuple[str, ...] = ()
+    line: int | None = field(default=None, compare=False)  # where it's defined in the config file
 
 
 @dataclass(frozen=True)
@@ -70,7 +72,14 @@ def _str_map(raw: Any, where: str) -> dict[str, str]:
     return {str(k): _expand_env(str(v)) for k, v in raw.items()}
 
 
-def parse(data: Any, *, allow_unsafe_methods: bool = False) -> Config:
+def parse(
+    data: Any,
+    *,
+    allow_unsafe_methods: bool = False,
+    lines: dict[tuple[int, int], int] | None = None,
+) -> Config:
+    """Validate a decoded config. ``lines`` maps (endpoint, object) indexes to 1-based line numbers."""
+    lines = lines or {}
     if not isinstance(data, dict):
         raise ConfigError("config root must be a mapping")
 
@@ -114,7 +123,21 @@ def parse(data: Any, *, allow_unsafe_methods: bool = False) -> Config:
                 raise ConfigError(f"{where}.objects[{j}] needs id and owner")
             if o["owner"] not in identities:
                 raise ConfigError(f"{where}.objects[{j}].owner '{o['owner']}' is not a defined identity")
-            objs.append(TestObject(id=str(o["id"]), owner=str(o["owner"])))
+            raw_markers = o.get("marker", o.get("markers", []))
+            if isinstance(raw_markers, (str, int)):
+                raw_markers = [raw_markers]
+            if not isinstance(raw_markers, list) or any(not str(m).strip() for m in raw_markers):
+                raise ConfigError(
+                    f"{where}.objects[{j}].marker must be a non-empty string or list of strings"
+                )
+            objs.append(
+                TestObject(
+                    id=str(o["id"]),
+                    owner=str(o["owner"]),
+                    markers=tuple(_expand_env(str(m)) for m in raw_markers),
+                    line=lines.get((i, j)),
+                )
+            )
         if not objs:
             raise ConfigError(f"{where}.objects must list at least one object")
         endpoints.append(Endpoint(method=method, path=path, objects=tuple(objs)))
@@ -132,11 +155,32 @@ def parse(data: Any, *, allow_unsafe_methods: bool = False) -> Config:
     )
 
 
+def _object_lines(text: str) -> dict[tuple[int, int], int]:
+    """Line number of every endpoints[i].objects[j] node, so reports can point back at the config."""
+    out: dict[tuple[int, int], int] = {}
+    root = yaml.compose(text, Loader=yaml.SafeLoader)
+    if not isinstance(root, yaml.MappingNode):
+        return out
+    for key, value in root.value:
+        if key.value != "endpoints" or not isinstance(value, yaml.SequenceNode):
+            continue
+        for i, ep in enumerate(value.value):
+            if not isinstance(ep, yaml.MappingNode):
+                continue
+            for k, v in ep.value:
+                if k.value == "objects" and isinstance(v, yaml.SequenceNode):
+                    for j, obj in enumerate(v.value):
+                        out[(i, j)] = obj.start_mark.line + 1
+    return out
+
+
 def load(path: str | Path, *, allow_unsafe_methods: bool = False) -> Config:
     try:
-        data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+        text = Path(path).read_text(encoding="utf-8")
+        data = yaml.safe_load(text)
+        lines = _object_lines(text)
     except OSError as e:
         raise ConfigError(f"cannot read {path}: {e.strerror}") from e
     except yaml.YAMLError as e:
         raise ConfigError(f"invalid YAML in {path}: {e}") from e
-    return parse(data, allow_unsafe_methods=allow_unsafe_methods)
+    return parse(data, allow_unsafe_methods=allow_unsafe_methods, lines=lines)

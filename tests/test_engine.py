@@ -12,6 +12,7 @@ from bola_probe.engine import ScanError, Scanner
 DEMO_CONFIG = Path(__file__).resolve().parents[1] / "examples" / "demo.yaml"
 TOKENS = {"Bearer alice-token": "alice", "Bearer bob-token": "bob"}
 ORDERS = {"1001": "alice", "1002": "bob"}
+ADDRESSES = {"1001": "12 Akoka Rd", "1002": "4 Yaba St"}  # the markers in examples/demo.yaml
 
 
 def fake_api(fixed: bool):
@@ -26,7 +27,13 @@ def fake_api(fixed: bool):
             if fixed and ORDERS[oid] != user:
                 return httpx.Response(404, json={"error": "not found"})
             return httpx.Response(
-                200, json={"id": oid, "owner": ORDERS[oid], "served_at": request.headers["X-T"]}
+                200,
+                json={
+                    "id": oid,
+                    "owner": ORDERS[oid],
+                    "address": ADDRESSES[oid],
+                    "served_at": request.headers["X-T"],
+                },
             )
         if kind == "users":
             return httpx.Response(200 if oid == user else 403, json={"user": oid})

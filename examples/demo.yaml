@@ -18,9 +18,11 @@ ignore_fields: [served_at]
 endpoints:
   - method: GET
     path: /api/orders/{id}
+    # A marker is a value only the owner should ever see. If it shows up in another
+    # identity's response, that's a leak even when the rest of the body looks different.
     objects:
-      - { id: 1001, owner: alice }
-      - { id: 1002, owner: bob }
+      - { id: 1001, owner: alice, marker: "12 Akoka Rd" }
+      - { id: 1002, owner: bob, marker: "4 Yaba St" }
 
   - method: GET
     path: /api/users/{id}

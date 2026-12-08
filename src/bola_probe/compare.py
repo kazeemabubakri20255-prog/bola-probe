@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from difflib import SequenceMatcher
 from enum import Enum
-from typing import Any
+from typing import Any, NamedTuple
 
 
 class Verdict(str, Enum):
@@ -40,6 +40,12 @@ def similarity(a: str, b: str) -> float:
     return SequenceMatcher(None, a, b, autojunk=False).ratio()
 
 
+class Classification(NamedTuple):
+    verdict: Verdict
+    similarity: float  # 0.0 when bodies were not compared
+    reason: str  # one line a human can check: which status, marker or score decided it
+
+
 def classify(
     owner_status: int,
     owner_body: str,
@@ -48,12 +54,27 @@ def classify(
     *,
     threshold: float = 0.9,
     ignore_fields: frozenset[str] = frozenset(),
-) -> tuple[Verdict, float]:
-    """Return the verdict and the body similarity (0.0 when not compared)."""
+    markers: tuple[str, ...] = (),
+) -> Classification:
+    """Classify one cross-identity response against the owner's baseline.
+
+    ``markers`` are strings that only the owner should ever see (an email, an order reference).
+    When one appears in another identity's 2xx response, that is direct evidence of a leak,
+    whatever the shape of the rest of the body.
+    """
     if not 200 <= owner_status < 300:
-        return Verdict.NO_BASELINE, 0.0
+        return Classification(Verdict.NO_BASELINE, 0.0, f"owner got {owner_status}")
+    missing = [m for m in markers if m not in owner_body]
+    if missing:
+        # A marker the owner can't see proves nothing when it's absent elsewhere: fix the config.
+        return Classification(Verdict.NO_BASELINE, 0.0, f"owner response lacks marker {missing[0]!r}")
     if not 200 <= other_status < 300:
         # Redirects to a login page and 5xx are not leaks of the object itself.
-        return Verdict.ENFORCED, 0.0
+        return Classification(Verdict.ENFORCED, 0.0, f"status {other_status}")
     score = similarity(normalize(owner_body, ignore_fields), normalize(other_body, ignore_fields))
-    return (Verdict.VULNERABLE if score >= threshold else Verdict.REVIEW), score
+    leaked = [m for m in markers if m in other_body]
+    if leaked:
+        return Classification(Verdict.VULNERABLE, score, f"marker {leaked[0]!r} in response")
+    if score >= threshold:
+        return Classification(Verdict.VULNERABLE, score, f"body matches owner ({score:.2f})")
+    return Classification(Verdict.REVIEW, score, f"2xx, body differs ({score:.2f})")

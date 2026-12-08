@@ -32,7 +32,7 @@ def to_json(findings: Sequence[Finding]) -> str:
 
 def to_table(findings: Sequence[Finding], *, color: bool = False) -> str:
     ordered = sorted(findings, key=lambda f: _ORDER.index(f.verdict))
-    header = ("VERDICT", "REQUEST", "OWNER", "AS", "STATUS", "SIMILARITY")
+    header = ("VERDICT", "REQUEST", "OWNER", "AS", "STATUS", "WHY")
     rows = [
         (
             f.verdict.value,
@@ -40,7 +40,7 @@ def to_table(findings: Sequence[Finding], *, color: bool = False) -> str:
             f.owner,
             f.identity,
             f"{f.owner_status} -> {f.status}",
-            f"{f.similarity:.2f}" if f.similarity else "-",
+            f.reason or "-",
         )
         for f in ordered
     ]

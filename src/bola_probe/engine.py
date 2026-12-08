@@ -25,6 +25,8 @@ class Finding:
     status: int
     similarity: float
     verdict: Verdict
+    reason: str = ""
+    config_line: int | None = None
 
 
 @dataclass(frozen=True)
@@ -82,13 +84,14 @@ class Scanner:
                     if who.name == owner.name:
                         continue
                     resp = self._send(ep, obj, who)
-                    verdict, score = classify(
+                    result = classify(
                         base.status,
                         base.body,
                         resp.status,
                         resp.body,
                         threshold=cfg.similarity_threshold,
                         ignore_fields=cfg.ignore_fields,
+                        markers=obj.markers,
                     )
                     yield Finding(
                         method=ep.method,
@@ -98,8 +101,10 @@ class Scanner:
                         identity=who.name,
                         owner_status=base.status,
                         status=resp.status,
-                        similarity=round(score, 3),
-                        verdict=verdict,
+                        similarity=round(result.similarity, 3),
+                        verdict=result.verdict,
+                        reason=result.reason,
+                        config_line=obj.line,
                     )
 
 

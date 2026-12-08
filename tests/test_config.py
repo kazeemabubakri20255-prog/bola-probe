@@ -70,3 +70,36 @@ def test_load_reports_unreadable_and_bad_yaml(tmp_path):
     bad.write_text("base_url: [unclosed")
     with pytest.raises(ConfigError, match="invalid YAML"):
         load(bad)
+
+
+def test_markers_accept_string_list_and_env(monkeypatch):
+    monkeypatch.setenv("ALICE_EMAIL", "alice@example.test")
+    objs = [
+        {"id": 1, "owner": "alice", "marker": "${ALICE_EMAIL}"},
+        {"id": 2, "owner": "alice", "markers": ["ORD-2", 2002]},
+        {"id": 3, "owner": "alice"},
+    ]
+    cfg = parse(base(endpoints=[{"path": "/orders/{id}", "objects": objs}]))
+    assert [o.markers for o in cfg.endpoints[0].objects] == [("alice@example.test",), ("ORD-2", "2002"), ()]
+
+
+@pytest.mark.parametrize("bad", ["", "  ", [""], {"x": 1}])
+def test_empty_or_malformed_markers_are_rejected(bad):
+    objs = [{"id": 1, "owner": "alice", "marker": bad}]
+    with pytest.raises(ConfigError, match="marker"):
+        parse(base(endpoints=[{"path": "/orders/{id}", "objects": objs}]))
+
+
+def test_load_records_the_line_of_each_object(tmp_path):
+    path = tmp_path / "scan.yaml"
+    path.write_text(
+        "base_url: http://t\n"
+        "identities: {a: {}, b: {}}\n"
+        "endpoints:\n"
+        "  - path: /o/{id}\n"
+        "    objects:\n"
+        "      - {id: 1, owner: a}\n"
+        "      - {id: 2, owner: b}\n"
+    )
+    cfg = load(path)
+    assert [o.line for o in cfg.endpoints[0].objects] == [6, 7]
