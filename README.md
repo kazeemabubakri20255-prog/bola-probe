@@ -109,6 +109,7 @@ with its own requests only; identities never share a cookie jar.
 |---|---|---|
 | `--json FILE` | | Also write findings as JSON. Use `-` to print only JSON |
 | `--sarif FILE` | | Also write vulnerable and review findings as SARIF 2.1.0 |
+| `--drafts DIR` | | Write a Markdown report draft for each vulnerable finding |
 | `--delay SECONDS` | `0.2` | Pause between requests |
 | `--timeout SECONDS` | `10` | Per-request timeout |
 | `--fail-on {vulnerable,review,never}` | `vulnerable` | Which verdicts make the exit status `1` |
@@ -116,6 +117,26 @@ with its own requests only; identities never share a cookie jar.
 
 Exit status: `0` no failing findings, `1` failing findings, `2` configuration or connection error.
 That makes it usable as a CI check against a staging API.
+
+## Report drafts
+
+`--drafts DIR` writes one Markdown file per vulnerable finding, laid out the way bug bounty and
+pentest reports usually are: summary, steps to reproduce (with `curl` commands), evidence, impact,
+remediation, severity and references.
+
+A draft is where a report starts, not a report you can send:
+
+- It says at the top that it is a draft, and leaves **severity unset** for you to assess.
+- Credentials never appear. The `curl` commands use placeholders such as `<BOB_AUTHORIZATION>`, and
+  any token or cookie from your config that the API echoes back is replaced with `[REDACTED]`.
+- The evidence section quotes the start of the leaked response, which can contain another user's
+  data. Redact it before you share anything. `drafts/` is in `.gitignore` so drafts aren't committed
+  by accident.
+- The impact section asks questions instead of guessing: what the object holds, how IDs can be
+  learned, how many users are affected.
+
+Before submitting to a program, reproduce the issue by hand and check that the target and the test
+are within its scope and rules.
 
 ## GitHub code scanning
 
