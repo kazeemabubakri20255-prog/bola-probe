@@ -26,7 +26,10 @@ def summary(findings: Sequence[Finding]) -> dict[str, int]:
 
 
 def to_json(findings: Sequence[Finding]) -> str:
-    rows = [{**asdict(f), "verdict": f.verdict.value} for f in findings]
+    rows = [
+        {**{k: v for k, v in asdict(f).items() if k != "excerpt"}, "verdict": f.verdict.value}
+        for f in findings
+    ]
     return json.dumps({"summary": summary(findings), "findings": rows}, indent=2)
 
 

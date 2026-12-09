@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from . import __version__
 from .compare import Verdict
 from .config import ConfigError, load
+from .drafts import write_drafts
 from .engine import ScanError, Scanner
 from .report import to_json, to_sarif, to_table
 
@@ -28,6 +29,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--sarif",
         metavar="FILE",
         help="also write vulnerable and review findings as SARIF 2.1.0 (for GitHub code scanning)",
+    )
+    p.add_argument(
+        "--drafts",
+        metavar="DIR",
+        help="write a Markdown report draft for each vulnerable finding into DIR",
     )
     p.add_argument("--delay", type=float, default=0.2, help="seconds between requests (default: 0.2)")
     p.add_argument("--timeout", type=float, default=10.0, help="per-request timeout in seconds (default: 10)")
@@ -73,6 +79,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.sarif:
         with open(args.sarif, "w", encoding="utf-8") as fh:
             fh.write(to_sarif(findings, config_path=args.config, version=__version__) + "\n")
+    if args.drafts:
+        written = write_drafts(findings, cfg, args.drafts)
+        if written and args.json != "-":
+            print(f"\nwrote {len(written)} report draft(s) to {args.drafts}/", file=sys.stderr)
 
     failing = {
         "vulnerable": {Verdict.VULNERABLE},

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import httpx
 
@@ -12,6 +12,7 @@ from .compare import Verdict, classify
 from .config import Config, Endpoint, Identity, TestObject
 
 USER_AGENT = "bola-probe (authorized security testing)"
+EXCERPT_CHARS = 600
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,9 @@ class Finding:
     verdict: Verdict
     reason: str = ""
     config_line: int | None = None
+    # Start of the non-owner's response, kept only for vulnerable findings so report drafts can
+    # quote it. It may hold another user's data, so it never goes into JSON or SARIF output.
+    excerpt: str = field(default="", repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -105,6 +109,7 @@ class Scanner:
                         verdict=result.verdict,
                         reason=result.reason,
                         config_line=obj.line,
+                        excerpt=resp.body[:EXCERPT_CHARS] if result.verdict is Verdict.VULNERABLE else "",
                     )
 
 
