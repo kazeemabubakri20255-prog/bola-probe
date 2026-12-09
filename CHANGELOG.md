@@ -3,6 +3,19 @@
 All notable changes to bola-probe. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/).
 
+## 0.3.0 - 2026-12-09
+
+### Added
+
+- **`--drafts DIR`**: one Markdown report draft per vulnerable finding, with steps to reproduce,
+  `curl` commands using credential placeholders, the start of the leaked response, remediation and
+  references. Credentials echoed back by the API are redacted, and severity is left for you to set.
+
+### Changed
+
+- Findings keep the start of the leaked response in memory for drafts. It is never written to JSON
+  or SARIF output.
+
 ## 0.2.0 - 2026-12-08
 
 ### Added
