@@ -1,0 +1,31 @@
+# Scan Ledgerline's GraphQL API (https://github.com/kazeemabubakri20255-prog/ledgerline) for GQL3.
+#
+#   LEDGERLINE_MODE=vulnerable ledgerline       # in another terminal
+#   export ALICE_TOKEN=... BOB_TOKEN=...        # register two users and log in as each
+#   export ALICE_ACCOUNT_ID=... ALICE_ACCOUNT_NUMBER=...   # from alice's { me { accounts { id number } } }
+#   bola-probe examples/ledgerline-graphql.yaml
+
+base_url: http://127.0.0.1:8000
+
+identities:
+  alice:
+    headers:
+      Authorization: Bearer ${ALICE_TOKEN}
+  bob:
+    headers:
+      Authorization: Bearer ${BOB_TOKEN}
+
+endpoints:
+  # The direct path. Ledgerline checks this one in both modes.
+  - graphql: /graphql
+    query: "query Account($id: Int!) { account(id: $id) { number balance memo } }"
+    variables: { id: "{id:int}" }   # Int! needs a number, and ${...} always gives text
+    objects:
+      - { id: "${ALICE_ACCOUNT_ID}", owner: alice }
+
+  # The same accounts reached through a user's profile.
+  - graphql: /graphql
+    query: "query Profile($u: String!) { user(username: $u) { accounts { number balance memo } } }"
+    variables: { u: "{id}" }
+    objects:
+      - { id: alice, owner: alice, marker: "${ALICE_ACCOUNT_NUMBER}" }
