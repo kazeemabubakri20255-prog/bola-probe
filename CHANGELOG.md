@@ -3,6 +3,23 @@
 All notable changes to bola-probe. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/).
 
+## 0.4.0 - 2026-12-24
+
+### Added
+
+- **GraphQL endpoints**: `graphql: /graphql` with a `query` and `variables`, where `{id}` (text) or
+  `{id:int}` (a number) is replaced by each object's ID. Requests are `POST`s with a JSON body.
+- A GraphQL `200` whose `data` holds no values counts as `enforced`, with the server's first error message
+  as the reason; only `data` is compared with the owner's response.
+- Mutations and subscriptions are refused unless `--allow-unsafe-methods` is passed.
+- Report drafts reproduce GraphQL requests with `curl --data`, and SARIF fingerprints include the object
+  for GraphQL findings.
+- `examples/ledgerline-graphql.yaml`, a scan of Ledgerline's nested-path BOLA (GQL3).
+
+### Changed
+
+- Object IDs expand `${VAR}` references, like markers and credentials already did.
+
 ## 0.3.0 - 2026-12-09
 
 ### Added

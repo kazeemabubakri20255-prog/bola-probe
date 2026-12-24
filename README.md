@@ -100,8 +100,47 @@ endpoints:
       - { id: 1002, owner: bob, markers: ["${BOB_EMAIL}", "ORD-1002"] }
 ```
 
-Use `${VAR}` references so tokens never get committed. Each identity's cookies are sent
-with its own requests only; identities never share a cookie jar.
+Use `${VAR}` references so tokens never get committed; they work in object IDs and markers too.
+Each identity's cookies are sent with its own requests only; identities never share a cookie jar.
+
+### GraphQL
+
+A GraphQL API has one URL, so the object is chosen by the query's variables instead of the path.
+Give the endpoint's path under `graphql:`, the query, and where the object ID goes:
+
+```yaml
+endpoints:
+  - graphql: /graphql
+    query: "query Account($id: Int!) { account(id: $id) { number balance } }"
+    variables: { id: "{id:int}" }        # {id} sends text, {id:int} sends a number
+    objects:
+      - { id: "${ALICE_ACCOUNT_ID}", owner: alice }
+
+  - graphql: /graphql
+    query: "query Profile($u: String!) { user(username: $u) { accounts { number balance } } }"
+    variables: { u: "{id}" }
+    objects:
+      - { id: alice, owner: alice, marker: "${ALICE_ACCOUNT_NUMBER}" }
+```
+
+Each request is a `POST` with a JSON body. GraphQL servers usually answer `200` even when they refuse,
+so bola-probe looks inside the body: a response whose `data` has no values at all (`{"account": null}`,
+or `null` with an `errors` list) counts as **enforced**, and the first error message becomes the reason.
+Only `data` is compared with the owner's response, so `extensions` such as query cost don't matter.
+
+Test every path to an object, not just the obvious one. Against
+[Ledgerline](https://github.com/kazeemabubakri20255-prog/ledgerline)'s vulnerable mode, with the config in
+[`examples/ledgerline-graphql.yaml`](examples/ledgerline-graphql.yaml), the direct query is safe and the
+nested one isn't (real output):
+
+```text
+VERDICT     REQUEST                       OWNER  AS   STATUS      WHY
+vulnerable  POST /graphql Profile(alice)  alice  bob  200 -> 200  marker '0100000004' in response
+enforced    POST /graphql Account(4)      alice  bob  200 -> 200  GraphQL data is null
+```
+
+Queries are read-only, so they run by default. A `mutation` or `subscription` is refused unless you pass
+`--allow-unsafe-methods`, as with REST write methods.
 
 ## Options
 
@@ -165,13 +204,16 @@ Pass the config path relative to the repository root so the alerts link to the r
   and the tool only reports what it observed.
 - **A marker missing from the owner's own response is `no-baseline`.** Otherwise a typo in the
   marker would silently turn every leak into `review`.
+- **Inside a GraphQL 200, no data is a refusal.** If nothing in `data` has a value, the server said no,
+  whatever the status code.
 - **A marker never overrides a refusal.** A `403` that echoes the requested resource back is still a `403`.
 - **`review` exists on purpose.** Many APIs answer forbidden requests with `200` and an error body.
   Calling those `vulnerable` would create false positives; calling them `enforced` would hide partial leaks.
 
 ## Limitations
 
-- It tests only the objects and identities you list. It doesn't discover endpoints or guess IDs.
+- It tests only the objects and identities you list. It doesn't discover endpoints or guess IDs, and for
+  GraphQL it doesn't read the schema: list each query path you want tested.
 - It compares response bodies, not side effects. For write methods, check the server state yourself.
 - Similarity is textual (`difflib`). Without a marker, a response that returns the same object in a
   different shape may land in `review` rather than `vulnerable`.
