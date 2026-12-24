@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
 import httpx
 
-from .compare import Verdict, classify
+from .compare import Verdict, classify, graphql_view
 from .config import Config, Endpoint, Identity, TestObject
 
 USER_AGENT = "bola-probe (authorized security testing)"
@@ -28,9 +29,16 @@ class Finding:
     verdict: Verdict
     reason: str = ""
     config_line: int | None = None
+    operation: str = ""
     # Start of the non-owner's response, kept only for vulnerable findings so report drafts can
     # quote it. It may hold another user's data, so it never goes into JSON or SARIF output.
     excerpt: str = field(default="", repr=False, compare=False)
+    request_body: str | None = field(default=None, repr=False, compare=False)
+
+    @property
+    def target(self) -> str:
+        where = f"{self.method} {self.path}"
+        return f"{where} {self.operation}({self.object_id})" if self.operation else where
 
 
 @dataclass(frozen=True)
@@ -72,8 +80,11 @@ class Scanner:
         # Cookies go in the header per request so identities never share a cookie jar.
         if who.cookies:
             headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in who.cookies.items())
+        body = ep.graphql_body(obj) if ep.is_graphql else None
         try:
-            r = self._client.request(ep.method, self.config.base_url + ep.url_path(obj), headers=headers)
+            r = self._client.request(
+                ep.method, self.config.base_url + ep.url_path(obj), headers=headers, json=body
+            )
         except httpx.HTTPError as e:
             raise ScanError(f"{ep.method} {ep.url_path(obj)} as {who.name}: {e}") from e
         return _Response(r.status_code, r.text)
@@ -88,14 +99,21 @@ class Scanner:
                     if who.name == owner.name:
                         continue
                     resp = self._send(ep, obj, who)
+                    owner_body, other_body = base.body, resp.body
+                    owner_refused = other_refused = None
+                    if ep.is_graphql:
+                        owner_body, owner_refused = graphql_view(base.body)
+                        other_body, other_refused = graphql_view(resp.body)
                     result = classify(
                         base.status,
-                        base.body,
+                        owner_body,
                         resp.status,
-                        resp.body,
+                        other_body,
                         threshold=cfg.similarity_threshold,
                         ignore_fields=cfg.ignore_fields,
                         markers=obj.markers,
+                        owner_refused=owner_refused,
+                        other_refused=other_refused,
                     )
                     yield Finding(
                         method=ep.method,
@@ -109,7 +127,9 @@ class Scanner:
                         verdict=result.verdict,
                         reason=result.reason,
                         config_line=obj.line,
+                        operation=ep.operation,
                         excerpt=resp.body[:EXCERPT_CHARS] if result.verdict is Verdict.VULNERABLE else "",
+                        request_body=json.dumps(ep.graphql_body(obj)) if ep.is_graphql else None,
                     )
 
 

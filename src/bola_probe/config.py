@@ -12,6 +12,11 @@ import yaml
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_GQL_COMMENT = re.compile(r"#[^\n]*")
+_GQL_WRITE = re.compile(r"(?:^|\})\s*(mutation|subscription)\b")
+_GQL_OPNAME = re.compile(r"\bquery\s+([A-Za-z_]\w*)")
+_GQL_FIELD = re.compile(r"\{\s*([A-Za-z_]\w*)")
+_ID_SLOT = re.compile(r"\{id(?::int)?\}")
 
 
 class ConfigError(ValueError):
@@ -31,6 +36,7 @@ class TestObject:
     owner: str
     markers: tuple[str, ...] = ()
     line: int | None = field(default=None, compare=False)  # where it's defined in the config file
+    raw_id: str | int | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -38,9 +44,39 @@ class Endpoint:
     method: str
     path: str
     objects: tuple[TestObject, ...]
+    query: str | None = None
+    variables: dict[str, Any] | None = field(default=None, hash=False)
+
+    @property
+    def is_graphql(self) -> bool:
+        return self.query is not None
+
+    @property
+    def operation(self) -> str:
+        if self.query is None:
+            return ""
+        text = _GQL_COMMENT.sub("", self.query)
+        m = _GQL_OPNAME.search(text) or _GQL_FIELD.search(text)
+        return m.group(1) if m else "query"
 
     def url_path(self, obj: TestObject) -> str:
         return self.path.replace("{id}", obj.id)
+
+    def graphql_body(self, obj: TestObject) -> dict[str, Any]:
+        def fill(value: Any) -> Any:
+            if value == "{id}":
+                return obj.raw_id if obj.raw_id is not None else obj.id
+            if value == "{id:int}":
+                return int(obj.id)
+            if isinstance(value, str):
+                return value.replace("{id}", obj.id)
+            if isinstance(value, dict):
+                return {k: fill(v) for k, v in value.items()}
+            if isinstance(value, list):
+                return [fill(v) for v in value]
+            return value
+
+        return {"query": self.query, "variables": fill(self.variables or {})}
 
 
 @dataclass(frozen=True)
@@ -108,15 +144,19 @@ def parse(
         where = f"endpoints[{i}]"
         if not isinstance(ep, dict):
             raise ConfigError(f"{where} must be a mapping")
-        method = str(ep.get("method", "GET")).upper()
-        if method not in SAFE_METHODS and not allow_unsafe_methods:
-            raise ConfigError(
-                f"{where}: {method} can change server state; "
-                "pass --allow-unsafe-methods if you are authorized to do that"
-            )
-        path = ep.get("path")
-        if not isinstance(path, str) or "{id}" not in path:
-            raise ConfigError(f"{where}.path must contain an {{id}} placeholder")
+        query = variables = None
+        if "graphql" in ep:
+            method, path, query, variables = _graphql_endpoint(ep, where, allow_unsafe_methods)
+        else:
+            method = str(ep.get("method", "GET")).upper()
+            if method not in SAFE_METHODS and not allow_unsafe_methods:
+                raise ConfigError(
+                    f"{where}: {method} can change server state; "
+                    "pass --allow-unsafe-methods if you are authorized to do that"
+                )
+            path = ep.get("path")
+            if not isinstance(path, str) or "{id}" not in path:
+                raise ConfigError(f"{where}.path must contain an {{id}} placeholder")
         objs = []
         for j, o in enumerate(ep.get("objects") or []):
             if not isinstance(o, dict) or "id" not in o or "owner" not in o:
@@ -130,17 +170,23 @@ def parse(
                 raise ConfigError(
                     f"{where}.objects[{j}].marker must be a non-empty string or list of strings"
                 )
+            object_id = _expand_env(str(o["id"]))
+            if variables is not None and "{id:int}" in repr(variables) and not object_id.isdigit():
+                raise ConfigError(f"{where}.objects[{j}].id must be a whole number for {{id:int}}")
             objs.append(
                 TestObject(
-                    id=str(o["id"]),
+                    id=object_id,
                     owner=str(o["owner"]),
                     markers=tuple(_expand_env(str(m)) for m in raw_markers),
                     line=lines.get((i, j)),
+                    raw_id=o["id"] if type(o["id"]) is int else None,
                 )
             )
         if not objs:
             raise ConfigError(f"{where}.objects must list at least one object")
-        endpoints.append(Endpoint(method=method, path=path, objects=tuple(objs)))
+        endpoints.append(
+            Endpoint(method=method, path=path, objects=tuple(objs), query=query, variables=variables)
+        )
 
     threshold = float(data.get("similarity_threshold", 0.9))
     if not 0 < threshold <= 1:
@@ -153,6 +199,27 @@ def parse(
         ignore_fields=frozenset(map(str, data.get("ignore_fields") or [])),
         similarity_threshold=threshold,
     )
+
+
+def _graphql_endpoint(
+    ep: dict[str, Any], where: str, allow_unsafe_methods: bool
+) -> tuple[str, str, str, dict[str, Any]]:
+    path = ep["graphql"]
+    if not isinstance(path, str) or not path.startswith("/"):
+        raise ConfigError(f"{where}.graphql must be the endpoint's path, such as /graphql")
+    query = ep.get("query")
+    if not isinstance(query, str) or not query.strip():
+        raise ConfigError(f"{where}.query must be a GraphQL query")
+    m = _GQL_WRITE.search(_GQL_COMMENT.sub("", query))
+    if m and not allow_unsafe_methods:
+        raise ConfigError(
+            f"{where}: a GraphQL {m.group(1)} can change server state; "
+            "pass --allow-unsafe-methods if you are authorized to do that"
+        )
+    variables = ep.get("variables")
+    if not isinstance(variables, dict) or not _ID_SLOT.search(repr(variables)):
+        raise ConfigError(f'{where}.variables must pass the object id, e.g. {{id: "{{id}}"}}')
+    return "POST", path, query, variables
 
 
 def _object_lines(text: str) -> dict[tuple[int, int], int]:

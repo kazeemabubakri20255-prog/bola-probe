@@ -39,7 +39,7 @@ def to_table(findings: Sequence[Finding], *, color: bool = False) -> str:
     rows = [
         (
             f.verdict.value,
-            f"{f.method} {f.path}",
+            f"{f.target}",
             f.owner,
             f.identity,
             f"{f.owner_status} -> {f.status}",
@@ -109,10 +109,10 @@ def to_sarif(findings: Sequence[Finding], *, config_path: str, version: str) -> 
                 "ruleId": rule["id"],
                 "level": rule["defaultConfiguration"]["level"],
                 "message": {
-                    "text": f"{f.method} {f.path}: {f.identity} received {f.owner}'s object "
+                    "text": f"{f.target}: {f.identity} received {f.owner}'s object "
                     f"({f.owner_status} -> {f.status}; {f.reason})."
                     if f.verdict is Verdict.VULNERABLE
-                    else f"{f.method} {f.path}: {f.identity} got {f.status} where the owner {f.owner} "
+                    else f"{f.target}: {f.identity} got {f.status} where the owner {f.owner} "
                     f"got {f.owner_status} ({f.reason}).",
                 },
                 "locations": [
@@ -124,7 +124,7 @@ def to_sarif(findings: Sequence[Finding], *, config_path: str, version: str) -> 
                     }
                 ],
                 "partialFingerprints": {
-                    "bolaProbe/v1": f"{f.method} {f.path} {f.owner} {f.identity}",
+                    "bolaProbe/v1": f"{f.target} {f.owner} {f.identity}",
                 },
                 "properties": {
                     "owner": f.owner,

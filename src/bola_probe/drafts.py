@@ -42,9 +42,12 @@ def _placeholder(identity: str, name: str) -> str:
     return "<" + re.sub(r"[^A-Z0-9]+", "_", f"{identity}_{name}".upper()).strip("_") + ">"
 
 
-def _curl(method: str, url: str, who: Identity) -> str:
+def _curl(method: str, url: str, who: Identity, body: str | None = None) -> str:
     """A curl command with placeholders such as <BOB_AUTHORIZATION> where credentials go."""
     parts = [f"curl -i -X {method} '{url}'"]
+    if body is not None:
+        parts.append("-H 'Content-Type: application/json'")
+        parts.append("--data '" + body.replace("'", "'\\''") + "'")
     for name in who.headers:
         parts.append(f"-H '{name}: {_placeholder(who.name, name)}'")
     if who.cookies:
@@ -60,10 +63,7 @@ def render(f: Finding, cfg: Config) -> str:
     other = cfg.identities[f.identity]
     excerpt = redact(f.excerpt, cfg).strip() or "(empty body)"
     truncated = "\n…" if len(f.excerpt) >= EXCERPT_CHARS else ""
-    title = (
-        f"Broken object-level authorization: `{f.identity}` can read `{f.owner}`'s object "
-        f"at `{f.method} {f.path}`"
-    )
+    title = f"Broken object-level authorization: `{f.identity}` can read `{f.owner}`'s object at `{f.target}`"
     return f"""# [Draft] {title}
 
 > **This is a draft written by bola-probe from an automated check.** Before submitting it anywhere:
@@ -72,7 +72,7 @@ def render(f: Finding, cfg: Config) -> str:
 
 ## Summary
 
-`{f.method} {f.path}` returns object `{f.object_id}`, which belongs to `{f.owner}`, when it is requested
+`{f.target}` returns object `{f.object_id}`, which belongs to `{f.owner}`, when it is requested
 with `{f.identity}`'s credentials. The server authenticates the caller but does not check that the
 object belongs to them (broken object-level authorization, OWASP API1:2023, CWE-639).
 
@@ -81,13 +81,13 @@ object belongs to them (broken object-level authorization, OWASP API1:2023, CWE-
 1. Request the object as its owner, `{f.owner}`. The response is `{f.owner_status}`.
 
    ```bash
-   {_curl(f.method, url, owner)}
+   {_curl(f.method, url, owner, f.request_body)}
    ```
 
 2. Send the same request with `{f.identity}`'s credentials. The response is `{f.status}`.
 
    ```bash
-   {_curl(f.method, url, other)}
+   {_curl(f.method, url, other, f.request_body)}
    ```
 
 3. Compare the two responses. bola-probe's evidence: {f.reason}.
@@ -132,7 +132,7 @@ def write_drafts(findings: Sequence[Finding], cfg: Config, directory: str | Path
     written: list[Path] = []
     vulnerable = [f for f in findings if f.verdict is Verdict.VULNERABLE]
     for n, f in enumerate(vulnerable, start=1):
-        path = out / f"{n:02d}-{_slug(f'{f.method} {f.path} as {f.identity}')}.md"
+        path = out / f"{n:02d}-{_slug(f'{f.target} as {f.identity}')}.md"
         path.write_text(render(f, cfg), encoding="utf-8")
         written.append(path)
     return written

@@ -32,6 +32,35 @@ def normalize(body: str, ignore_fields: frozenset[str] = frozenset()) -> str:
     return json.dumps(_strip(parsed, ignore_fields), sort_keys=True, separators=(",", ":"))
 
 
+def _has_value(value: Any) -> bool:
+    if isinstance(value, dict):
+        return any(_has_value(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_has_value(v) for v in value)
+    return value is not None
+
+
+def graphql_view(body: str) -> tuple[str, str | None]:
+    """Split a GraphQL response into the data to compare and, if access was refused, why.
+
+    GraphQL servers usually answer 200 even when they refuse, putting null in `data` and the reason
+    in `errors`. A response with no non-null value anywhere in `data` counts as a refusal.
+    """
+    try:
+        parsed = json.loads(body)
+    except (ValueError, TypeError):
+        return body, None
+    if not isinstance(parsed, dict):
+        return body, None
+    data = parsed.get("data")
+    errors = parsed.get("errors") or []
+    if _has_value(data):
+        return json.dumps(data, ensure_ascii=False), None
+    messages = [e.get("message") for e in errors if isinstance(e, dict) and e.get("message")]
+    reason = f"GraphQL error: {messages[0]}" if messages else "GraphQL data is null"
+    return json.dumps(data, ensure_ascii=False), reason
+
+
 def similarity(a: str, b: str) -> float:
     if a == b:
         return 1.0
@@ -55,15 +84,21 @@ def classify(
     threshold: float = 0.9,
     ignore_fields: frozenset[str] = frozenset(),
     markers: tuple[str, ...] = (),
+    owner_refused: str | None = None,
+    other_refused: str | None = None,
 ) -> Classification:
     """Classify one cross-identity response against the owner's baseline.
 
     ``markers`` are strings that only the owner should ever see (an email, an order reference).
     When one appears in another identity's 2xx response, that is direct evidence of a leak,
     whatever the shape of the rest of the body.
+
+    ``owner_refused`` / ``other_refused`` carry a refusal found inside a 2xx body (see graphql_view).
     """
     if not 200 <= owner_status < 300:
         return Classification(Verdict.NO_BASELINE, 0.0, f"owner got {owner_status}")
+    if owner_refused:
+        return Classification(Verdict.NO_BASELINE, 0.0, f"owner got {owner_refused}")
     missing = [m for m in markers if m not in owner_body]
     if missing:
         # A marker the owner can't see proves nothing when it's absent elsewhere: fix the config.
@@ -71,6 +106,8 @@ def classify(
     if not 200 <= other_status < 300:
         # Redirects to a login page and 5xx are not leaks of the object itself.
         return Classification(Verdict.ENFORCED, 0.0, f"status {other_status}")
+    if other_refused:
+        return Classification(Verdict.ENFORCED, 0.0, other_refused)
     score = similarity(normalize(owner_body, ignore_fields), normalize(other_body, ignore_fields))
     leaked = [m for m in markers if m in other_body]
     if leaked:
