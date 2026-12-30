@@ -1,9 +1,12 @@
+# Routine version bumps are off (limit 0). CI's weekly audits flag vulnerable dependencies, and
+# Dependabot security updates still apply when they're enabled in the repository's settings.
 version: 2
 updates:
   - package-ecosystem: pip
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 0
     groups:
       python:
         patterns: ["*"]
@@ -11,6 +14,7 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 0
     groups:
       actions:
         patterns: ["*"]
