@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "41 5 * * 1"   # weekly, for advisories published since the last push
 
 permissions:
   contents: read
@@ -16,8 +18,8 @@ jobs:
       matrix:
         python: ["3.10", "3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - run: pip install -e ".[dev]"
@@ -29,8 +31,8 @@ jobs:
     # Runs the real CLI against the bundled demo API in both modes.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - run: pip install -e .
@@ -58,3 +60,21 @@ jobs:
           python examples/demo_api.py --fixed & sleep 1
           bola-probe examples/demo.yaml --no-color --delay 0
           kill %1
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install as a wheel, on its own
+        run: |
+          python -m venv /tmp/pkg
+          /tmp/pkg/bin/pip install .
+          /tmp/pkg/bin/pip freeze --exclude bola-probe > /tmp/deps.txt
+      - name: Known vulnerabilities (pip-audit)
+        run: |
+          pip install pip-audit
+          pip-audit -r /tmp/deps.txt
